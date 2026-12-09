@@ -96,6 +96,14 @@ Errors are `{ error: "<code>" }` with codes the app translates:
   becomes pressable again.
 - Reply more publicly than the thread it is in.
 
+## Closing invitation (ticket #29)
+
+The client's prompt ends "encourage à la poursuite plus apaisée de la
+conversation". When the reply's last sentence invites nobody to go on (no
+"continuons", "poursuivons", "let's keep", no closing question), the bridge
+adds "Poursuivons l’échange sereinement." or "Let’s keep the conversation
+calm." if it fits in the 300 characters. Other languages are left as written.
+
 ## Linked articles (ticket #29)
 
 The reply follows the client's prompt: as a moderator, in under 300
@@ -132,6 +140,8 @@ How it stays safe:
   list: Le Monde, the app's own newspaper, AFP Factuel, franceinfo Vrai ou faux,
   Libération CheckNews, Droit à l'Info, Les Surligneurs). Every result is checked
   against the list again, so a lookalike host never passes.
+- Only article addresses are kept: a section or tag page (lemonde.fr/college/)
+  is dropped.
 - A result is kept only if it shares at least two words with the subject
   searched (from one newspaper, the closest first), so an unrelated article never reaches the reply. (Log mode is
   stricter: there a result must also carry every number the claim names.)

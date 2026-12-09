@@ -59,10 +59,13 @@ export const citedSource = (text, sources = []) => {
 	return sources.find(source => source?.name && reply.includes(plain(source.name))) || null;
 };
 
+// Apostrophes are dropped, not split on: Ouest-France writes "n'est" as
+// "nest" in its addresses.
 const slugWords = value =>
 	String(value || '')
 		.normalize('NFD')
 		.replace(/\p{Diacritic}/gu, '')
+		.replace(/[’']/g, '')
 		.toLowerCase()
 		.split(/[^a-z0-9]+/)
 		.filter(Boolean);
@@ -82,6 +85,8 @@ export const cutAgainstAddress = (title, url) => {
 		return false;
 	}
 	const slug = slugWords(last.replace(/\.html?$/, '').replace(/(?:_\d+)+$/, ''));
+	// The id at the end (Ouest-France's "d05bf236-a5fd-11f1-…") is not title.
+	while (slug.length && /\d/.test(slug[slug.length - 1])) slug.pop();
 	const words = slugWords(title);
 	if (slug.length < 4 || words.length >= slug.length) return false;
 	// Only when the title is the start of the address.

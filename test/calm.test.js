@@ -1011,7 +1011,7 @@ const LAW_CLAIM = {
 };
 const LAW_RESULT = [
 	{
-		link: 'https://www.ouest-france.fr/education/portables-interdits',
+		link: 'https://www.ouest-france.fr/education/portables-interdits-8f3a2c10',
 		title: 'Portables interdits dans les lycées : « Les établissements ne sont pas prêts »',
 		snippet: 'Déjà en vigueur de la maternelle au collège depuis 2018, l’interdiction du téléphone portable sera étendue aux lycées dès la rentrée par la loi.',
 	},
@@ -1030,7 +1030,7 @@ const publishedPost = calls =>
 
 const CITING =
 	'C’est vrai quand Julien dit que le portable gêne en classe, et Ouest-France rappelle qu’il est interdit au collège depuis 2018.';
-const LAW_URL = 'https://www.ouest-france.fr/education/portables-interdits';
+const LAW_URL = 'https://www.ouest-france.fr/education/portables-interdits-8f3a2c10';
 
 test('in on mode the reply is given newspaper articles and the one it names is linked', async t => {
 	onMode(t);
@@ -1062,7 +1062,8 @@ test('in on mode the reply is given newspaper articles and the one it names is l
 	assert.ok(system.includes('- Ouest-France: "Portables interdits dans les lycées'));
 	assert.ok(!system.includes(LAW_URL));
 
-	assert.equal(publishedPost(calls).body.status, `@julien ${CITING}\n\n${LAW_URL}`);
+	// No invitation to go on in CITING: the short closing is added.
+	assert.equal(publishedPost(calls).body.status, `@julien ${CITING} Poursuivons l’échange sereinement.\n\n${LAW_URL}`);
 	assert.equal(kvStore.get('calm:factcheck:log')[0].citedUrl, LAW_URL);
 });
 
@@ -1092,7 +1093,7 @@ test('in on mode off-topic results are not given to the reply', async t => {
 	const system = calls.find(call => call.step === 'reply').body.messages[0].content;
 	assert.ok(!system.includes('Newspaper sources about this subject'));
 	// Even a reply that names the paper gets no link without an article.
-	assert.equal(publishedPost(calls).body.status, `@julien ${CITING}`);
+	assert.equal(publishedPost(calls).body.status, `@julien ${CITING} Poursuivons l’échange sereinement.`);
 });
 
 test('in on mode a failed search still gives the usual reply', async t => {
@@ -1198,7 +1199,11 @@ test('a reply that stays too long is published without its last sentences', asyn
 	const published = calls.find(call => call.method === 'POST' && call.url.includes('/api/v1/statuses'));
 	const text = published.body.status.replace(/^@julien /, '');
 	assert.ok(Array.from(text).length <= 300);
-	assert.ok(TOO_LONG.startsWith(text), `whole sentences from the start: ${text}`);
+	// The closing invitation was cut with the last sentence, so a short one
+	// is added back.
+	assert.ok(text.endsWith('Let’s keep the conversation calm.'), text);
+	const kept = text.slice(0, -' Let’s keep the conversation calm.'.length);
+	assert.ok(TOO_LONG.startsWith(kept), `whole sentences from the start: ${kept}`);
 	assert.match(text, /also true when Emmanuel/);
 });
 
@@ -1326,7 +1331,7 @@ test('a too-long reply whose first sentence holds both sides is published as tha
 	assert.equal(res.payload.state, 'done');
 	assert.equal(
 		publishedPost(calls).body.status,
-		`@julien ${ONE_LONG_SENTENCE.slice(0, ONE_LONG_SENTENCE.indexOf(' Continuons'))}`,
+		`@julien ${ONE_LONG_SENTENCE.slice(0, ONE_LONG_SENTENCE.indexOf(' Continuons'))} Poursuivons l’échange sereinement.`,
 	);
 });
 
@@ -1433,6 +1438,20 @@ test('an English thread answered in French is written again in English', async t
 	assert.match(systems[1], /not in the language the participants wrote in/);
 	assert.equal(
 		publishedPost(calls).body.status,
-		`@julien ${englishReply}\n\n📰 Ouest-France: “Portables interdits dans les lycées : « Les établissements ne sont pas prêts »”\n${LAW_URL}`,
+		`@julien ${englishReply} Let’s keep the conversation calm.\n\n📰 Ouest-France: “Portables interdits dans les lycées : « Les établissements ne sont pas prêts »”\n${LAW_URL}`,
 	);
+});
+
+test('an Ouest-France title cut without "..." is caught too', () => {
+	// From the client-fr-telephones run on 2026-12-09.
+	const url =
+		'https://www.ouest-france.fr/education/rentree-scolaire/rentree-scolaire-deja-interdit-au-college-le-telephone-nest-pas-un-sujet-de-crispation-mais-gare-au-harcelement-d05bf236-a5fd-11f1-8a27-1e0c4eb5e395';
+	const cut = { name: 'Ouest-France', title: 'Rentrée scolaire : déjà interdit au collège, le téléphone n\'est', url };
+	assert.equal(sourceNote(cut, 'fr'), '📰 À lire dans Ouest-France :');
+	// The whole title is not mistaken for a cut one because of the id.
+	const whole = {
+		...cut,
+		title: 'Rentrée scolaire : déjà interdit au collège, le téléphone n’est « pas un sujet de crispation » mais gare au harcèlement',
+	};
+	assert.match(sourceNote(whole, 'fr'), /^📰 Ouest-France : « Rentrée scolaire/);
 });

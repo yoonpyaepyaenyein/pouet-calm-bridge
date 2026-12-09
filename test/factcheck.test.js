@@ -10,6 +10,7 @@ import {
 	factCheckMode,
 	gatherEvidence,
 	gatherSources,
+	isArticleAddress,
 	matchSource,
 	readFactCheckLog,
 	recordFactCheck,
@@ -477,10 +478,10 @@ test('sources for a thread: subject searched, Le Monde first, off-topic dropped'
 	const calls = stubNetwork({
 		model: modelSays({ query: 'piratage administrations numérique État' }),
 		search: searchSays([
-			{ link: 'https://www.ouest-france.fr/a', title: 'Piratage : les administrations visées', snippet: 'Le numérique de l’État attaqué.' },
-			{ link: 'https://www.ouest-france.fr/b', title: 'Football', snippet: 'Le match de samedi.' },
-			{ link: 'https://www.lemonde.fr/c', title: 'Le piratage des administrations', snippet: 'Le numérique public fragile.' },
-			{ link: 'https://www.ouest-france.fr/a', title: 'Piratage : les administrations visées', snippet: 'Doublon.' },
+			{ link: 'https://www.ouest-france.fr/a-2026', title: 'Piratage : les administrations visées', snippet: 'Le numérique de l’État attaqué.' },
+			{ link: 'https://www.ouest-france.fr/b-2026', title: 'Football', snippet: 'Le match de samedi.' },
+			{ link: 'https://www.lemonde.fr/c-2026', title: 'Le piratage des administrations', snippet: 'Le numérique public fragile.' },
+			{ link: 'https://www.ouest-france.fr/a-2026', title: 'Piratage : les administrations visées', snippet: 'Doublon.' },
 		]),
 	});
 	const found = await gatherSources({ content: 'Le fil.', instance: { id: 'pouet' } });
@@ -493,8 +494,8 @@ test('sources for a thread: subject searched, Le Monde first, off-topic dropped'
 	assert.deepEqual(
 		found.evidence.map(source => [source.id, source.name, source.url]),
 		[
-			['S1', 'Le Monde', 'https://www.lemonde.fr/c'],
-			['S2', 'Ouest-France', 'https://www.ouest-france.fr/a'],
+			['S1', 'Le Monde', 'https://www.lemonde.fr/c-2026'],
+			['S2', 'Ouest-France', 'https://www.ouest-france.fr/a-2026'],
 		],
 	);
 });
@@ -531,15 +532,35 @@ test('sources from one newspaper come closest to the subject first', async t => 
 		model: modelSays({ query: 'écart travail prescrit administration numérique' }),
 		search: searchSays([
 			// Shares two subject words.
-			{ link: 'https://www.lemonde.fr/a', title: 'Les jeunes et l’administration numérique', snippet: 'Une étude.' },
+			{ link: 'https://www.lemonde.fr/a-2026', title: 'Les jeunes et l’administration numérique', snippet: 'Une étude.' },
 			// Shares four.
-			{ link: 'https://www.lemonde.fr/b', title: 'Travail prescrit et administration numérique', snippet: 'Un écart.' },
+			{ link: 'https://www.lemonde.fr/b-2026', title: 'Travail prescrit et administration numérique', snippet: 'Un écart.' },
 			// Shares one.
-			{ link: 'https://www.lemonde.fr/c', title: 'Le numérique', snippet: 'Rien.' },
+			{ link: 'https://www.lemonde.fr/c-2026', title: 'Le numérique', snippet: 'Rien.' },
 		]),
 	});
 	const found = await gatherSources({ content: 'x', instance: { id: 'pouet' } });
-	assert.deepEqual(found.evidence.map(source => source.url), ['https://www.lemonde.fr/b', 'https://www.lemonde.fr/a']);
+	assert.deepEqual(found.evidence.map(source => source.url), ['https://www.lemonde.fr/b-2026', 'https://www.lemonde.fr/a-2026']);
 	assert.equal(found.offTopic, 1);
 	assert.ok(!('shared' in found.evidence[0]));
+});
+
+test('section and tag pages are not cited as articles', () => {
+	for (const url of [
+		// From the Radio FG test on 2026-12-09: "Collège - Actualités".
+		'https://www.lemonde.fr/college/',
+		'https://www.lemonde.fr/semaine-de-quatre-jours/',
+		'https://www.ouest-france.fr/economie/emploi/',
+		'not a url',
+	]) {
+		assert.equal(isArticleAddress(url), false, url);
+	}
+	for (const url of [
+		'https://www.lemonde.fr/economie/article/2023/05/29/la-semaine-de-quatre-jours_6175327_3234.html',
+		'https://www.ouest-france.fr/economie/emploi/la-semaine-de-quatre-jours-32d64a02-e2ba-11ed',
+		'https://factuel.afp.com/doc.afp.com.36PF8QE',
+		'https://www.humanite.fr/societe/education/le-portable-interdit-au-college-ce-qui-change',
+	]) {
+		assert.equal(isArticleAddress(url), true, url);
+	}
 });

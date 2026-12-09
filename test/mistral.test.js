@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildSystemPrompt, parseSummary, sourcesInstruction } from '../lib/mistral.js';
+import { buildSystemPrompt, parseSummary, sourcesInstruction, withInvitation } from '../lib/mistral.js';
 
 const completion = text => ({
 	choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: text } }],
@@ -374,4 +374,24 @@ test('single-star emphasis is published without the stars', () => {
 	assert.equal(parseSummary(data('*Tout* le monde a raison, *ici*.'), { maxCharacters: 300 }), 'Tout le monde a raison, ici.');
 	// A bold draft is still refused, so the model is asked again.
 	assert.throws(() => parseSummary(data('C’est **vrai**.'), { maxCharacters: 300 }));
+});
+
+test('a reply that invites nobody to go on gets a short closing, when it fits', () => {
+	// From the Radio FG test on 2026-12-09: it ended on a statement.
+	const ended =
+		'C’est vrai quand Claire dit que l’interdiction améliore le climat en classe, et c’est aussi vrai quand Thomas souligne les difficultés pratiques pour les familles. Les deux aspects montrent que cette mesure a des effets variés selon les niveaux.';
+	assert.equal(withInvitation(ended, 'fr', 300), `${ended} Poursuivons l’échange sereinement.`);
+	assert.equal(withInvitation('It is true when A says x.', 'en', 300), 'It is true when A says x. Let’s keep the conversation calm.');
+	// Already invites: unchanged.
+	for (const text of [
+		'C’est vrai quand A dit x. Continuons ce débat calmement.',
+		'C’est vrai quand A dit x. Poursuivons l’échange.',
+		'It is true when A says x. Let’s keep discussing.',
+		'It is true when A says x. What would you suggest?',
+	]) {
+		assert.equal(withInvitation(text, text.startsWith('It') ? 'en' : 'fr', 300), text);
+	}
+	// No room, or a language without a closing: unchanged.
+	assert.equal(withInvitation(ended, 'fr', 260), ended);
+	assert.equal(withInvitation('Es verdad cuando A dice x.', 'es', 300), 'Es verdad cuando A dice x.');
 });
