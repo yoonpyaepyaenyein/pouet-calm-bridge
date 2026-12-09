@@ -96,6 +96,24 @@ Errors are `{ error: "<code>" }` with codes the app translates:
   becomes pressable again.
 - Reply more publicly than the thread it is in.
 
+## Linked articles (ticket #29)
+
+The reply follows the client's prompt: as a moderator, in under 300
+characters (`maxReplyCharacters`), "it is true when Pierre says … and it is
+also true when Emmanuel says …", then an invitation to carry on calmly. To find
+what each side gets right, the bridge reads the article linked from the
+original post and the pressed one (`lib/article.js`) and gives its text to the
+model with the thread.
+
+- Only https on the default port, to a host name that resolves to public
+  addresses only: never this machine, a private network or a cloud metadata
+  address. Each redirect (at most 3) is checked again. A `lnkd.in` link is
+  followed to the article its LinkedIn page points to.
+- 6 seconds, 2 MB and 6,000 characters of text at most. Anything else (a
+  paywall, a PDF, a timeout, an error) falls back to the link's preview card.
+- The article text is untrusted data like the thread, and the URL itself never
+  reaches the model.
+
 ## Fact-check (optional)
 
 The ticket asks the bot to say what is true on each side, "possibly using our
@@ -111,18 +129,21 @@ step. It is off unless `FACTCHECK_MODE` says otherwise:
 How it stays safe:
 
 - Only sites on an allowlist are searched (`FACTCHECK_DOMAINS`, or the built-in
-  list: Ouest-France, AFP Factuel, Le Monde Les Décodeurs, franceinfo Vrai ou
-  faux, Libération CheckNews, Droit à l'Info, Les Surligneurs). Every result is checked against
-  the list again, so a lookalike host never passes.
+  list: Le Monde, the app's own newspaper, AFP Factuel, franceinfo Vrai ou faux,
+  Libération CheckNews, Droit à l'Info, Les Surligneurs). Every result is checked
+  against the list again, so a lookalike host never passes.
 - A result is kept only if it carries every number the claim names and shares
   at least two of its subject words, so a piece on a 5 % deficit never reaches
   the model for a claim about a 40 % rise.
-- Each app searches **its own newspaper** plus the shared fact-checkers (Pouet:
-  ouest-france.fr, Humanité: humanite.fr), so a Humanité thread never cites a
-  competitor. `CALM_<ID>_FACTCHECK_DOMAINS` overrides the list for one app and
+- Every app searches **Le Monde** first (the client's French prompt asks for
+  Le Monde sources), then **its own newspaper** (Pouet and Ouest-France:
+  ouest-france.fr, Humanité: humanite.fr), then the shared fact-checkers. The
+  list is an order of preference: a relevant result from an earlier source is
+  cited first. `CALM_<ID>_FACTCHECK_DOMAINS` overrides the list for one app and
   `CALM_<ID>_BOT_NAME` sets the name its bot uses in the prompt.
-- Pages are never fetched. Only the search result's title and snippet are kept,
-  because several sources forbid reproducing their articles.
+- Search result pages are not fetched. Only their title and snippet are kept,
+  because several sources forbid reproducing their articles. (The article
+  shared in the thread is read; see above.)
 - The search engine (Serper) receives a few plain words, never the thread, a
   name, a handle or a link, and search operators are stripped from them.
   Serper's privacy policy names no company address and allows storage outside

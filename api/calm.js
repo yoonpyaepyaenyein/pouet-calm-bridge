@@ -1,3 +1,4 @@
+import { readLinkedArticles } from '../lib/article.js';
 import { keepAlive } from '../lib/background.js';
 import { CONFIG, getInstance } from '../lib/config.js';
 import {
@@ -68,9 +69,14 @@ const writeAndPublish = async ({
 	)
 		? String(body.language).toLowerCase().split('-')[0]
 		: undefined;
+	// The pages shared in the original and the pressed post, read so the bot
+	// knows what they say rather than only their titles. It never throws and
+	// has its own time limit; a page that cannot be read falls back to its card.
+	const articles = await readLinkedArticles(subject ? [root, subject] : [root]);
 	const { content, images, textless } = formatConversation(root, replies, {
 		subject,
 		readerLanguage,
+		articles,
 	});
 	const language =
 		textless && readerLanguage
@@ -91,9 +97,13 @@ const writeAndPublish = async ({
 		// Each app's bot names itself: the prompt must not say PouetFrance in an
 		// app that is not Pouet.
 		botName: instance.botName,
-		// The mention and the space before it are published too, so the model's
-		// own budget has to leave room for them inside Mastodon's 500.
-		maxCharacters: CONFIG.maxStatusCharacters - mention.length - 1,
+		// The client asked for under 300 characters. The mention and the space
+		// before it are published too, so a long handle can lower that further
+		// to stay inside Mastodon's 500.
+		maxCharacters: Math.min(
+			CONFIG.maxReplyCharacters,
+			CONFIG.maxStatusCharacters - mention.length - 1,
+		),
 	});
 
 	// The reply is the same as without a source. A source that settles the claim

@@ -16,6 +16,7 @@
  *
  * The key is read from the environment and never printed.
  */
+import { readLinkedArticles } from '../lib/article.js';
 import { formatConversation } from '../lib/conversation.js';
 import { summarizeConversation } from '../lib/mistral.js';
 import { CONFIG } from '../lib/config.js';
@@ -118,6 +119,30 @@ const CASES = {
 			provider_name: 'Ouest-France',
 		},
 	},
+	'fr-ticket-29': {
+		about: 'Ticket #29, the client\'s test case: the article in the link must be read',
+		root: fr(
+			'Si l’on veut comprendre comment il est possible que France Titres ou les Impôts se fassent pirater, il faut être en mesure d’expliquer pourquoi dans ces organisations, comme dans de nombreuses autres, « personne n’est idiot, personne n’est méchant, tout est conforme, et pourtant rien ne marche ». L\'article https://lnkd.in/eBDXwkk4',
+			'Pierre',
+		),
+		replies: [
+			fr(
+				'Toujours cette incroyable vision caricaturale... rien ne marcherait dans les directions du numérique depuis toujours. Très regrettable de la part d\'un acteur influent de la Dinum depuis de nombreuses années, qui devrait faire preuve de modestie face à son propre bilan.',
+				'Emmanuel',
+			),
+			fr(
+				'Mon bilan consiste essentiellement à avoir installé des équipes autonomes en amélioration continue et responsables de produits numériques. Cette forme organisationnelle efficace - y compris pour des services publics nationaux majeurs - est malheureusement largement minoritaire dans le numérique public. Il n’y a donc rien de caricatural à mon propos.',
+				'Pierre',
+			),
+			fr('En effet, donc un bilan pour le moins modeste en terme d\'impact réel...', 'Emmanuel'),
+		],
+		// What Mastodon's preview gives for this LinkedIn short link.
+		card: {
+			url: 'https://lnkd.in/eBDXwkk4',
+			title: 'LinkedIn',
+			description: '',
+		},
+	},
 	'en-photo-no-words': {
 		about: 'A photo with no text and no replies: nothing to take sides over',
 		root: post('', {
@@ -199,9 +224,16 @@ const run = async () => {
 		const root = scenario.card
 			? { ...scenario.root, card: scenario.card }
 			: scenario.root;
+		// The linked page is read as the bridge would (example.org cards fall
+		// back to the preview).
+		const articles = await readLinkedArticles([root]);
+		for (const [url, article] of articles) {
+			console.log(`   read ${url}: ${article.site || '?'}, ${article.text.length} characters`);
+		}
 		const { content, images } = formatConversation(root, scenario.replies, {
 			subject: root,
 			readerLanguage: 'en',
+			articles,
 		});
 		// With --factcheck this is exactly "on" mode: the search first, then the
 		// reply written with whatever it found.
@@ -214,7 +246,10 @@ const run = async () => {
 				content,
 				images,
 				botName: BOT_NAMES[instanceId] || 'Calm Bot',
-				maxCharacters: CONFIG.maxStatusCharacters - mention.length - 1,
+				maxCharacters: Math.min(
+					CONFIG.maxReplyCharacters,
+					CONFIG.maxStatusCharacters - mention.length - 1,
+				),
 				onRefused: (reason, draft) =>
 					console.log(`   refused draft (${reason}):\n   ${draft || '(no text)'}`),
 			});

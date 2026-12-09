@@ -1054,7 +1054,7 @@ test('in on mode the reply is unchanged and a checked sentence and link follow i
 
 	// The reply is written exactly as without a source.
 	const reply = calls.find(call => call.step === 'reply');
-	assert.ok(reply.body.messages[0].content.includes('You have no sources'));
+	assert.ok(reply.body.messages[0].content.includes('Apart from the shared article you have no sources'));
 	assert.ok(!JSON.stringify(reply.body).includes('ouest-france.fr'));
 
 	assert.equal(
@@ -1197,9 +1197,65 @@ test('a reply that keeps guessing views is published without the guessed sentenc
 	);
 });
 
+const TOO_LONG =
+	'It is true when Pierre says that public digital services suffer from organisations where everything is compliant and yet nothing works. It is also true when Emmanuel says that the real impact of autonomous product teams remains modest across the public sector. Both observations can stand together, so let us carry on calmly.';
+
+test('a reply that stays too long is published without its last sentences', async () => {
+	assert.ok(Array.from(TOO_LONG).length > 300);
+	const calls = stubFetch({ descendants: [post({ id: '101', content: '<p>Pas d’accord.</p>' })] });
+	const prompts = scriptedModel([TOO_LONG, TOO_LONG]);
+	const res = await run(calm, request({ instance: 'pouet', statusId: '100' }));
+	assert.equal(res.payload.state, 'done');
+	assert.equal(prompts.length, 2, 'one shorter retry, then the extra sentence is dropped');
+	const published = calls.find(call => call.method === 'POST' && call.url.includes('/api/v1/statuses'));
+	const text = published.body.status.replace(/^@julien /, '');
+	assert.ok(Array.from(text).length <= 300);
+	assert.ok(TOO_LONG.startsWith(text), `whole sentences from the start: ${text}`);
+	assert.match(text, /also true when Emmanuel/);
+});
+
+test('a too-long reply after a rate-limit wait is still cut back, not refused', async t => {
+	const maxWait = CONFIG.mistral.maxRateLimitWaitMs;
+	CONFIG.mistral.maxRateLimitWaitMs = 10;
+	t.after(() => {
+		CONFIG.mistral.maxRateLimitWaitMs = maxWait;
+	});
+	const calls = stubFetch({ descendants: [post({ id: '101', content: '<p>Pas d’accord.</p>' })] });
+	const network = global.fetch;
+	let modelCalls = 0;
+	global.fetch = async (url, options = {}) => {
+		if (!url.includes('api.mistral.ai')) return network(url, options);
+		modelCalls += 1;
+		if (modelCalls === 1) {
+			return { ok: false, status: 429, headers: new Headers(), json: async () => ({}) };
+		}
+		return {
+			ok: true,
+			status: 200,
+			json: async () => ({
+				choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: TOO_LONG } }],
+			}),
+		};
+	};
+	const res = await run(calm, request({ instance: 'pouet', statusId: '100' }));
+	assert.equal(res.payload.state, 'done');
+	assert.equal(modelCalls, 2);
+	const published = calls.find(call => call.method === 'POST' && call.url.includes('/api/v1/statuses'));
+	assert.match(published.body.status, /also true when Emmanuel/);
+});
+
+test('a too-long reply is not cut down to a single sentence', async () => {
+	stubFetch();
+	const one = `It is true when Pierre says ${'that nothing works '.repeat(20)}today. Let us carry on.`;
+	scriptedModel([one, one]);
+	const res = await run(calm, request({ instance: 'pouet', statusId: '100' }));
+	assert.equal(res.payload.error, 'response_too_long');
+});
+
 test('a guessed view is not dropped when too little would be left', async () => {
 	stubFetch();
-	const short = 'Hello everyone. Others may disagree. What do you think?';
+	// Dropping the guess would leave a single sentence.
+	const short = 'It is true when Anna says phones distract pupils. Others may disagree.';
 	scriptedModel([short, short]);
 	const res = await run(calm, request({ instance: 'pouet', statusId: '100' }));
 	assert.equal(res.payload.error, 'invalid_response');
