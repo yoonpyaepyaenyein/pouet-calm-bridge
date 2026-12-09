@@ -59,6 +59,35 @@ export const citedSource = (text, sources = []) => {
 	return sources.find(source => source?.name && reply.includes(plain(source.name))) || null;
 };
 
+const slugWords = value =>
+	String(value || '')
+		.normalize('NFD')
+		.replace(/\p{Diacritic}/gu, '')
+		.toLowerCase()
+		.split(/[^a-z0-9]+/)
+		.filter(Boolean);
+
+/**
+ * True when the address spells out the headline and the title stops short of
+ * it, as search engines sometimes cut it without "...": Le Monde's
+ * ".../jean-marc-jancovici-lance-une-assemblee-citoyenne-pour-donner-de-la-voix-...
+ * _6612345_3244.html" against "Jean-Marc Jancovici lance une assemblée
+ * citoyenne pour".
+ */
+export const cutAgainstAddress = (title, url) => {
+	let last = '';
+	try {
+		last = new URL(url).pathname.split('/').filter(Boolean).pop() || '';
+	} catch {
+		return false;
+	}
+	const slug = slugWords(last.replace(/\.html?$/, '').replace(/(?:_\d+)+$/, ''));
+	const words = slugWords(title);
+	if (slug.length < 4 || words.length >= slug.length) return false;
+	// Only when the title is the start of the address.
+	return words.every((word, index) => slug[index] === word);
+};
+
 /**
  * "📰 Le Monde : « title »" in French, "📰 Le Monde: “title”" otherwise. Search
  * results often end the title with "..." where it was cut; a cut title would
@@ -73,7 +102,7 @@ export const sourceNote = (source, language) => {
 			suffix.toLowerCase().includes(source.name.toLowerCase()) ? '' : suffix,
 		)
 		.trim();
-	if (!title || /(?:\.\.\.|…)$/.test(title)) {
+	if (!title || /(?:\.\.\.|…)$/.test(title) || cutAgainstAddress(title, source.url)) {
 		return french ? `📰 À lire dans ${source.name} :` : `📰 Read in ${source.name}:`;
 	}
 	return french ? `📰 ${source.name} : « ${title} »` : `📰 ${source.name}: “${title}”`;

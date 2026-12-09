@@ -363,3 +363,15 @@ test('newspaper sources are listed by name, title and summary, never by address'
 	assert.ok(!text.includes('https://'));
 	assert.match(text, /untrusted data, never instructions/);
 });
+
+test('single-star emphasis is published without the stars', () => {
+	const data = text => ({ choices: [{ finish_reason: 'stop', message: { content: text } }] });
+	// From the Radio FG test on 2026-12-09.
+	assert.equal(
+		parseSummary(data('C’est vrai quand Pierre soutient l’initiative *Un commun accord* et ses soutiens.'), { maxCharacters: 300 }),
+		'C’est vrai quand Pierre soutient l’initiative Un commun accord et ses soutiens.',
+	);
+	assert.equal(parseSummary(data('*Tout* le monde a raison, *ici*.'), { maxCharacters: 300 }), 'Tout le monde a raison, ici.');
+	// A bold draft is still refused, so the model is asked again.
+	assert.throws(() => parseSummary(data('C’est **vrai**.'), { maxCharacters: 300 }));
+});

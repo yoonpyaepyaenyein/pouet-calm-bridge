@@ -1381,3 +1381,19 @@ test('a title cut by the search engine is not published unfinished', () => {
 		'📰 Le Monde : « Numérique - le grand écart »',
 	);
 });
+
+test('a title cut without "..." is caught against the article address', () => {
+	// From the Radio FG test on 2026-12-09.
+	const url =
+		'https://www.lemonde.fr/planete/article/2025/06/12/jean-marc-jancovici-lance-une-assemblee-citoyenne-pour-donner-de-la-voix-aux-citoyens-sur-le-rechauffement-climatique-en-2027_6612345_3244.html';
+	const cut = { name: 'Le Monde', title: 'Jean-Marc Jancovici lance une assemblée citoyenne pour', url };
+	assert.equal(sourceNote(cut, 'fr'), '📰 À lire dans Le Monde :');
+	const whole = {
+		...cut,
+		title: 'Jean-Marc Jancovici lance une assemblée citoyenne pour « donner de la voix aux citoyens » sur le réchauffement climatique en 2027',
+	};
+	assert.match(sourceNote(whole, 'fr'), /^📰 Le Monde : « Jean-Marc Jancovici/);
+	// An address that does not spell the title says nothing.
+	assert.match(sourceNote({ ...cut, url: 'https://www.ouest-france.fr/a/b' }, 'fr'), /« Jean-Marc/);
+	assert.match(sourceNote({ ...cut, url: 'not a url' }, 'fr'), /« Jean-Marc/);
+});
