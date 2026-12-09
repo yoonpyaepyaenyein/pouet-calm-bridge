@@ -124,7 +124,7 @@ step. It is off unless `FACTCHECK_MODE` says otherwise:
 |---|---|
 | `off` (default) | Nothing runs. |
 | `log` | Beside each reply, the model is asked whether the thread holds a checkable claim (a figure, a date, an event). If it does, trusted sites are searched and the result is recorded in Redis for 14 days. The reply does not change. |
-| `on` | The search runs first. The reply is written exactly as without it. If a kept result settles the claim, a separate short call writes one sentence starting "Selon <publisher>," (or "According to <publisher>,"), and the bridge checks it: no figure the source does not give, no verdict, no copied passage, about the claim. Only then are the sentence and the source's link added under the reply. Otherwise the reply goes out alone, never with a bare link. |
+| `on` | Before the reply, the model names the thread's subject in a few French words and trusted newspapers are searched for it (every thread, not only those with a checkable figure). Up to 3 relevant articles, Le Monde first, are listed in the reply prompt by publication name, title and summary. The reply may mention one of them by name ("Le Monde documente ces deux réalités"), never as proof of who is right. When it does, that article's link goes under the reply. When it names none, the bridge itself adds the best article under the reply: "📰 Le Monde : « exact title »" and its link (written by code, so it never misreports the article). Without a relevant article, or without room in Mastodon's 500, the reply goes out alone. |
 
 How it stays safe:
 
@@ -132,9 +132,9 @@ How it stays safe:
   list: Le Monde, the app's own newspaper, AFP Factuel, franceinfo Vrai ou faux,
   Libération CheckNews, Droit à l'Info, Les Surligneurs). Every result is checked
   against the list again, so a lookalike host never passes.
-- A result is kept only if it carries every number the claim names and shares
-  at least two of its subject words, so a piece on a 5 % deficit never reaches
-  the model for a claim about a 40 % rise.
+- A result is kept only if it shares at least two words with the subject
+  searched (from one newspaper, the closest first), so an unrelated article never reaches the reply. (Log mode is
+  stricter: there a result must also carry every number the claim names.)
 - Every app searches **Le Monde** first (the client's French prompt asks for
   Le Monde sources), then **its own newspaper** (Pouet and Ouest-France:
   ouest-france.fr, Humanité: humanite.fr), then the shared fact-checkers. The
@@ -149,9 +149,9 @@ How it stays safe:
   Serper's privacy policy names no company address and allows storage outside
   the EEA; whether that is acceptable is the client's call.
 - Mistral's free tier allows 2 requests a minute **per model**, so the claim
-  check runs on `FACTCHECK_CLAIM_MODEL` (default ministral-8b) and the source
-  sentence on `FACTCHECK_LINE_MODEL` (default ministral-3b). The reply model is
-  still called once per press, as with fact-check off.
+  subject (and, in log mode, the claim check) runs on `FACTCHECK_CLAIM_MODEL`
+  (default ministral-8b). The reply model is still called once per press, as
+  with fact-check off.
 - The whole step has 10 seconds and never throws: without a key, on a timeout
   or on an odd answer the bot replies exactly as it would have.
 - Vera (askvera.org) is not used. Its terms forbid automated requests and

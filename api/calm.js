@@ -4,15 +4,10 @@ import { CONFIG, getInstance } from '../lib/config.js';
 import {
 	factCheckMode,
 	gatherEvidence,
+	gatherSources,
 	recordFactCheck,
 } from '../lib/factcheck.js';
-import {
-	SOURCE_LANGUAGES,
-	writtenLanguage,
-	sourceRoom,
-	withSource,
-	writeSourceLine,
-} from '../lib/sourceLine.js';
+import { sourceRoom, writtenLanguage } from '../lib/sourceLine.js';
 import {
 	CalmError,
 	canCalmAgain,
@@ -50,6 +45,62 @@ const getBotAccountId = async instance => {
 };
 
 /**
+ * The first source, in order of preference, whose publication the reply names.
+ * Matched without accents or case, so "L'Humanité" and "l’humanite" agree.
+ */
+export const citedSource = (text, sources = []) => {
+	const plain = value =>
+		String(value || '')
+			.normalize('NFD')
+			.replace(/\p{Diacritic}/gu, '')
+			.replace(/[’']/g, "'")
+			.toLowerCase();
+	const reply = plain(text);
+	return sources.find(source => source?.name && reply.includes(plain(source.name))) || null;
+};
+
+/**
+ * "📰 Le Monde : « title »" in French, "📰 Le Monde: “title”" otherwise. Search
+ * results often end the title with "..." where it was cut; a cut title would
+ * read as unfinished, so the note then only names the newspaper and Mastodon's
+ * link preview shows the full title.
+ */
+export const sourceNote = (source, language) => {
+	const french = language === 'fr';
+	const title = String(source.title || '')
+		// "… - Le Monde", "… | Le Monde": the name is already given.
+		.replace(/\s+[-|–—]\s+[^-|–—]+$/, suffix =>
+			suffix.toLowerCase().includes(source.name.toLowerCase()) ? '' : suffix,
+		)
+		.trim();
+	if (!title || /(?:\.\.\.|…)$/.test(title)) {
+		return french ? `📰 À lire dans ${source.name} :` : `📰 Read in ${source.name}:`;
+	}
+	return french ? `📰 ${source.name} : « ${title} »` : `📰 ${source.name}: “${title}”`;
+};
+
+/**
+ * The post as published, and the article it links. When the reply names one of
+ * the newspapers it was given, that article's link goes underneath. When it
+ * names none, the best article found (Le Monde first) is still cited under the
+ * reply, by publication and exact title, so readers always get the newspaper
+ * the client asked for (ticket #29). The note is written by the bridge, not the
+ * model, so it can never misreport the article. Without room or without an
+ * article, the reply goes out alone.
+ */
+export const withCitation = (post, text, sources = [], language) => {
+	const named = citedSource(text, sources);
+	if (named && sourceRoom(post) >= 0) {
+		return { post: `${post}\n\n${named.url}`, citedUrl: named.url };
+	}
+	const best = sources[0];
+	if (!best?.name || !best?.title || !best?.url) return { post, citedUrl: null };
+	const note = sourceNote(best, language);
+	if (Array.from(note).length > sourceRoom(post)) return { post, citedUrl: null };
+	return { post: `${post}\n\n${note}\n${best.url}`, citedUrl: best.url };
+};
+
+/**
  * Writes the calming message and publishes it as the bot. Runs after the thread
  * is locked, and may outlive the request that started it (see `respondWithinMs`),
  * so it takes everything it needs as arguments and returns the bot's post id.
@@ -83,12 +134,14 @@ const writeAndPublish = async ({
 			? readerLanguage
 			: conversationLanguage([root, ...replies]);
 
-	// In "on" mode the search runs before anything is written, one call at a
-	// time, so the model is never asked for two things at once (its rate limit
-	// is per minute). It has its own time limit and never throws.
+	// In "on" mode newspaper articles about the thread's subject are searched
+	// before anything is written, one call at a time, so the model is never
+	// asked for two things at once (its rate limit is per minute). The reply
+	// may then mention one of them, as the answer the client approved did. It
+	// has its own time limit and never throws.
 	const mode = factCheckMode();
 	const found =
-		mode === 'on' ? await gatherEvidence({ content, instance }) : null;
+		mode === 'on' ? await gatherSources({ content, instance }) : null;
 
 	const mention = `@${requester.acct}`;
 	const text = await summarizeConversation({
@@ -97,6 +150,7 @@ const writeAndPublish = async ({
 		// Each app's bot names itself: the prompt must not say PouetFrance in an
 		// app that is not Pouet.
 		botName: instance.botName,
+		sources: found?.evidence || [],
 		// The client asked for under 300 characters. The mention and the space
 		// before it are published too, so a long handle can lower that further
 		// to stay inside Mastodon's 500.
@@ -106,33 +160,14 @@ const writeAndPublish = async ({
 		),
 	});
 
-	// The reply is the same as without a source. A source that settles the claim
-	// adds one checked sentence and its link underneath; if the sentence cannot
-	// be written or fails a check, the reply goes out alone, never with a bare
-	// link.
-	let post = `${mention} ${text}`;
-	// The sentence follows what participants wrote, not the posts' tags.
-	const lineLanguage = writtenLanguage(content) || language;
-	let citedUrl = null;
-	const source = found?.evidence?.[0];
-	const room = Math.min(CONFIG.factCheck.maxLineCharacters, sourceRoom(post));
-	if (
-		source &&
-		SOURCE_LANGUAGES.has(lineLanguage) &&
-		room >= CONFIG.factCheck.minLineCharacters
-	) {
-		const line = await writeSourceLine({
-			claim: found.claim,
-			figures: found.figures,
-			source,
-			language: lineLanguage,
-			maxCharacters: room,
-		});
-		if (line) {
-			post = withSource(post, line, source);
-			citedUrl = source.url;
-		}
-	}
+	// The newspaper article goes under the reply (see withCitation).
+	const { post, citedUrl } = withCitation(
+		`${mention} ${text}`,
+		text,
+		found?.evidence,
+		// What participants wrote, not the posts' tags.
+		writtenLanguage(content) || language,
+	);
 
 	// The bot answers under the pressed post, and never more publicly than the
 	// thread it is in.

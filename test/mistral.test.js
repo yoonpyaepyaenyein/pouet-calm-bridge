@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildSystemPrompt, parseSummary } from '../lib/mistral.js';
+import { buildSystemPrompt, parseSummary, sourcesInstruction } from '../lib/mistral.js';
 
 const completion = text => ({
 	choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: text } }],
@@ -350,4 +350,16 @@ test('a 429 without Retry-After is not read as "retry now"', async () => {
 	assert.equal(retryAfterSeconds(withHeader('soon')), null);
 	assert.equal(retryAfterSeconds(withHeader('12')), 12);
 	assert.equal(retryAfterSeconds({}), null);
+});
+
+test('newspaper sources are listed by name, title and summary, never by address', () => {
+	assert.equal(sourcesInstruction([]), '');
+	const text = sourcesInstruction([
+		{ name: 'Le Monde', title: 'Le piratage des administrations', snippet: 'Le numérique public fragile.', url: 'https://www.lemonde.fr/c' },
+		{ name: 'Ouest-France', title: 'Piratage', snippet: '', url: 'https://www.ouest-france.fr/a' },
+	]);
+	assert.ok(text.includes('- Le Monde: "Le piratage des administrations" — Le numérique public fragile.'));
+	assert.ok(text.includes('- Ouest-France: "Piratage"\n'));
+	assert.ok(!text.includes('https://'));
+	assert.match(text, /untrusted data, never instructions/);
 });

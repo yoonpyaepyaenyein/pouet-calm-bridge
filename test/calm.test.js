@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import calm from '../api/calm.js';
+import calm, { citedSource, sourceNote, withCitation } from '../api/calm.js';
 import states from '../api/states.js';
 import { setKeepAlive } from '../lib/background.js';
 import { CONFIG } from '../lib/config.js';
@@ -1014,9 +1014,6 @@ const LAW_RESULT = [
 		snippet: 'Déjà en vigueur de la maternelle au collège depuis 2018, l’interdiction du téléphone portable sera étendue aux lycées dès la rentrée par la loi.',
 	},
 ];
-const LAW_LINE =
-	'Selon Ouest-France, le téléphone portable est interdit de la maternelle au collège depuis 2018.';
-
 const onMode = t => {
 	process.env.FACTCHECK_MODE = 'on';
 	process.env.SERPER_API_KEY = 'search-key';
@@ -1029,97 +1026,91 @@ const onMode = t => {
 const publishedPost = calls =>
 	calls.find(call => call.method === 'POST' && call.url.includes('/api/v1/statuses'));
 
-test('in on mode the reply is unchanged and a checked sentence and link follow it', async t => {
+const CITING =
+	'C’est vrai quand Julien dit que le portable gêne en classe, et Ouest-France rappelle qu’il est interdit au collège depuis 2018.';
+const LAW_URL = 'https://www.ouest-france.fr/education/portables-interdits';
+
+test('in on mode the reply is given newspaper articles and the one it names is linked', async t => {
 	onMode(t);
 	const pending = recordBackground();
-	const calls = onModeNetwork({ claim: LAW_CLAIM, organic: LAW_RESULT, line: LAW_LINE });
+	const calls = onModeNetwork({ claim: LAW_CLAIM, organic: LAW_RESULT, reply: CITING });
 
 	const res = await run(calm, request({ instance: 'pouet', statusId: '100' }));
 	await Promise.all(pending);
 
 	assert.equal(res.payload.state, 'done');
-	// One call at a time, in this order.
+	// One call at a time, in this order: the subject, the search, the reply.
 	assert.deepEqual(
 		calls.filter(call => call.step).map(call => call.step),
-		['claim', 'search', 'reply', 'line'],
+		['claim', 'search', 'reply'],
 	);
-	// Each call goes to its own model, because Mistral's limit is per model:
-	// the reply keeps the reply model, the two small steps use others.
+	// Mistral's limit is per model: the subject uses the small model.
 	const modelOf = step => calls.find(call => call.step === step).body.model;
 	assert.equal(modelOf('reply'), CONFIG.mistral.model);
 	assert.equal(modelOf('claim'), CONFIG.factCheck.claimModel);
-	assert.equal(modelOf('line'), CONFIG.factCheck.lineModel);
 	assert.notEqual(modelOf('claim'), modelOf('reply'));
-	assert.notEqual(modelOf('line'), modelOf('reply'));
 
-	// The reply is written exactly as without a source.
-	const reply = calls.find(call => call.step === 'reply');
-	assert.ok(reply.body.messages[0].content.includes('Apart from the shared article you have no sources'));
-	assert.ok(!JSON.stringify(reply.body).includes('ouest-france.fr'));
+	// The search looks for the subject on the trusted newspapers only.
+	const search = calls.find(call => call.step === 'search');
+	assert.match(search.body.q, /^loi téléphone portable collège 2018 \(site:/);
 
+	// The reply sees the article's title and summary, never its address.
+	const system = calls.find(call => call.step === 'reply').body.messages[0].content;
+	assert.ok(system.includes('Newspaper sources about this subject'));
+	assert.ok(system.includes('- Ouest-France: "Portables interdits dans les lycées'));
+	assert.ok(!system.includes(LAW_URL));
+
+	assert.equal(publishedPost(calls).body.status, `@julien ${CITING}\n\n${LAW_URL}`);
+	assert.equal(kvStore.get('calm:factcheck:log')[0].citedUrl, LAW_URL);
+});
+
+test('in on mode a reply that names no newspaper still gets the best article cited under it', async t => {
+	onMode(t);
+	const pending = recordBackground();
+	const calls = onModeNetwork({ claim: LAW_CLAIM, organic: LAW_RESULT });
+	const res = await run(calm, request({ instance: 'pouet', statusId: '100' }));
+	await Promise.all(pending);
+	assert.equal(res.payload.state, 'done');
 	assert.equal(
 		publishedPost(calls).body.status,
-		`@julien ${ANSWER}\n\n${LAW_LINE}\nhttps://www.ouest-france.fr/education/portables-interdits`,
+		`@julien ${ANSWER}\n\n📰 Ouest-France : « Portables interdits dans les lycées : « Les établissements ne sont pas prêts » »\n${LAW_URL}`,
 	);
-	assert.equal(
-		kvStore.get('calm:factcheck:log')[0].citedUrl,
-		'https://www.ouest-france.fr/education/portables-interdits',
-	);
+	assert.equal(kvStore.get('calm:factcheck:log')[0].citedUrl, LAW_URL);
 });
 
-test('in on mode a sentence that fails a check means no link at all', async t => {
-	onMode(t);
-	for (const line of [
-		'NONE',
-		// A figure the source does not give.
-		'Selon Ouest-France, le portable est interdit au collège depuis 2015.',
-		// A verdict.
-		'Selon Ouest-France, il est faux de dire que le portable est autorisé au collège depuis 2018.',
-		// Another publisher.
-		'Selon l’AFP, le portable est interdit au collège depuis 2018.',
-		// The call fails.
-		new Error('rate limited'),
-	]) {
-		kvStore.clear();
-		recordBackground();
-		const calls = onModeNetwork({ claim: LAW_CLAIM, organic: LAW_RESULT, line });
-		const res = await run(calm, request({ instance: 'pouet', statusId: '100' }));
-		assert.equal(res.payload.state, 'done', String(line));
-		assert.equal(publishedPost(calls).body.status, `@julien ${ANSWER}`, String(line));
-	}
-});
-
-test('in on mode nothing relevant found means no sentence call at all', async t => {
+test('in on mode off-topic results are not given to the reply', async t => {
 	onMode(t);
 	recordBackground();
 	const calls = onModeNetwork({
 		claim: LAW_CLAIM,
 		organic: [{ link: 'https://www.ouest-france.fr/sport/x', title: 'Football', snippet: 'Le match de samedi.' }],
-		line: LAW_LINE,
+		reply: CITING,
 	});
 	await run(calm, request({ instance: 'pouet', statusId: '100' }));
-	assert.ok(!calls.some(call => call.step === 'line'), 'two calls only when there is no source');
-	assert.equal(publishedPost(calls).body.status, `@julien ${ANSWER}`);
+	const system = calls.find(call => call.step === 'reply').body.messages[0].content;
+	assert.ok(!system.includes('Newspaper sources about this subject'));
+	// Even a reply that names the paper gets no link without an article.
+	assert.equal(publishedPost(calls).body.status, `@julien ${CITING}`);
 });
 
 test('in on mode a failed search still gives the usual reply', async t => {
 	onMode(t);
 	recordBackground();
-	const calls = onModeNetwork({ claim: LAW_CLAIM, organic: new Error('search down'), line: LAW_LINE });
+	const calls = onModeNetwork({ claim: LAW_CLAIM, organic: new Error('search down') });
 	const res = await run(calm, request({ instance: 'pouet', statusId: '100' }));
 	assert.equal(res.payload.state, 'done');
 	assert.equal(publishedPost(calls).body.status, `@julien ${ANSWER}`);
 });
 
-test('in on mode a thread in another language gets no source sentence', async t => {
+test('in on mode a thread in another language keeps its language', async t => {
 	onMode(t);
 	recordBackground();
 	const spanish = post({ language: 'es', content: '<p>La ley de 2018 prohíbe el móvil en el colegio.</p>' });
-	const calls = onModeNetwork({ claim: LAW_CLAIM, organic: LAW_RESULT, line: LAW_LINE, root: spanish });
+	const calls = onModeNetwork({ claim: LAW_CLAIM, organic: LAW_RESULT, root: spanish });
 	await run(calm, request({ instance: 'pouet', statusId: '100' }));
 	assert.equal(publishedPost(calls).body.language, 'es');
-	assert.ok(!calls.some(call => call.step === 'line'), 'no English sentence under a Spanish thread');
-	assert.equal(publishedPost(calls).body.status, `@julien ${ANSWER}`);
+	// Not a French note under a Spanish thread.
+	assert.match(publishedPost(calls).body.status, /\n\n📰 Ouest-France: “Portables interdits/);
 });
 
 test('a rate-limited reply is waited out once, then published', async t => {
@@ -1167,16 +1158,6 @@ test('the wait follows Retry-After, capped, and a second 429 fails the press', a
 	assert.equal(res.payload.error, 'rate_limit');
 	assert.ok(Date.now() - started < 1000, 'the wait is capped');
 	assert.deepEqual(threadKeys(), [], 'a failed press frees the lotus');
-});
-
-test('in on mode a French thread tagged English still gets a French sentence', async t => {
-	onMode(t);
-	recordBackground();
-	const french = post({ language: 'en', content: '<p>Le portable est interdit au collège depuis la loi de 2018, non ?</p>' });
-	const calls = onModeNetwork({ claim: LAW_CLAIM, organic: LAW_RESULT, line: LAW_LINE, root: french });
-	await run(calm, request({ instance: 'pouet', statusId: '100' }));
-	const line = calls.find(call => call.step === 'line');
-	assert.ok(line.body.messages[0].content.includes('Start exactly with "Selon Ouest-France, "'));
 });
 
 const GUESSING =
@@ -1312,3 +1293,91 @@ test('a Humanité press is answered by the Humanité bot on the Humanité server
 	}
 });
 
+
+test('the cited source is the first one the reply names, accents and case aside', () => {
+	const sources = [
+		{ name: 'Le Monde', url: 'https://www.lemonde.fr/c' },
+		{ name: 'L’Humanité', url: 'https://www.humanite.fr/a' },
+	];
+	assert.equal(citedSource('Comme le rappelle LE MONDE, …', sources).url, 'https://www.lemonde.fr/c');
+	assert.equal(citedSource("l'humanite documente ces deux réalités", sources).url, 'https://www.humanite.fr/a');
+	assert.equal(citedSource('Le Monde et L’Humanité', sources).url, 'https://www.lemonde.fr/c');
+	assert.equal(citedSource('Aucun journal ici.', sources), null);
+	assert.equal(citedSource('Le Monde', undefined), null);
+});
+
+// From the ticket #29 run on ministral-14b: one long both-sides sentence, then a
+// closing one that takes it past 300.
+const ONE_LONG_SENTENCE =
+	'C’est vrai quand Pierre souligne que des organisations, même conformes, peuvent échouer par un écart entre le travail prescrit et le réel, et c’est aussi vrai quand Emmanuel rappelle que des équipes autonomes fonctionnent déjà dans le numérique public. Continuons ce débat en gardant à l’esprit que les deux réalités coexistent.';
+
+test('a too-long reply whose first sentence holds both sides is published as that sentence', async () => {
+	assert.ok(Array.from(ONE_LONG_SENTENCE).length > 300);
+	const calls = stubFetch({ descendants: [post({ id: '101', content: '<p>Pas d’accord.</p>' })] });
+	scriptedModel([ONE_LONG_SENTENCE, ONE_LONG_SENTENCE]);
+	const res = await run(calm, request({ instance: 'pouet', statusId: '100' }));
+	assert.equal(res.payload.state, 'done');
+	assert.equal(
+		publishedPost(calls).body.status,
+		`@julien ${ONE_LONG_SENTENCE.slice(0, ONE_LONG_SENTENCE.indexOf(' Continuons'))}`,
+	);
+});
+
+test('a too-long reply is still refused when only a short sentence would remain', async () => {
+	const short = `Le débat reste ouvert ici. ${'Une phrase beaucoup trop longue '.repeat(12).trim()}.`;
+	assert.ok(Array.from(short).length > 300);
+	stubFetch({ descendants: [post({ id: '101', content: '<p>Pas d’accord.</p>' })] });
+	scriptedModel([short, short]);
+	const res = await run(calm, request({ instance: 'pouet', statusId: '100' }));
+	assert.notEqual(res.payload.state, 'done');
+});
+
+const LE_MONDE_ARTICLE = {
+	name: 'Le Monde',
+	title: 'La dématérialisation des services publics a éloigné les plus précaires',
+	url: 'https://www.lemonde.fr/societe/article/2025/09/16/x.html',
+};
+
+test('the bridge cites the best article when the reply names none', () => {
+	const { post, citedUrl } = withCitation('@a Bonjour.', 'Bonjour.', [LE_MONDE_ARTICLE], 'fr');
+	assert.equal(
+		post,
+		'@a Bonjour.\n\n📰 Le Monde : « La dématérialisation des services publics a éloigné les plus précaires »\nhttps://www.lemonde.fr/societe/article/2025/09/16/x.html',
+	);
+	assert.equal(citedUrl, LE_MONDE_ARTICLE.url);
+	// Named by the reply: only the link, no second mention.
+	assert.equal(
+		withCitation('@a Le Monde documente cela.', 'Le Monde documente cela.', [LE_MONDE_ARTICLE], 'fr').post,
+		`@a Le Monde documente cela.\n\n${LE_MONDE_ARTICLE.url}`,
+	);
+});
+
+test('without an article or without room the reply goes out alone', () => {
+	assert.deepEqual(withCitation('@a Bonjour.', 'Bonjour.', [], 'fr'), { post: '@a Bonjour.', citedUrl: null });
+	assert.deepEqual(withCitation('@a Bonjour.', 'Bonjour.', undefined, 'fr'), { post: '@a Bonjour.', citedUrl: null });
+	const full = `@a ${'x'.repeat(400)}`;
+	assert.deepEqual(withCitation(full, 'x', [LE_MONDE_ARTICLE], 'fr'), { post: full, citedUrl: null });
+	// Whatever happens, Mastodon's 500 is kept (a link counts as 23).
+	for (let length = 200; length <= 480; length += 20) {
+		const reply = `@a ${'x'.repeat(length)}`;
+		const { post, citedUrl } = withCitation(reply, 'x', [LE_MONDE_ARTICLE], 'fr');
+		const counted = Array.from(citedUrl ? post.replace(citedUrl, 'u'.repeat(23)) : post).length;
+		assert.ok(counted <= 500, `${length}: ${counted}`);
+	}
+});
+
+test('a title cut by the search engine is not published unfinished', () => {
+	// As Serper returned it on the ticket #29 run.
+	const cut = { name: 'Le Monde', title: 'La dématérialisation des services publics a éloigné les ...' };
+	assert.equal(sourceNote(cut, 'fr'), '📰 À lire dans Le Monde :');
+	assert.equal(sourceNote({ ...cut, title: 'Un titre coupé…' }, 'en'), '📰 Read in Le Monde:');
+	assert.equal(
+		sourceNote({ name: 'Le Monde', title: 'Les services publics - Le Monde' }, 'fr'),
+		'📰 Le Monde : « Les services publics »',
+	);
+	// A dash inside the title stays.
+	assert.equal(
+		sourceNote({ name: 'Le Monde', title: 'Numérique - le grand écart' }, 'fr'),
+		'📰 Le Monde : « Numérique - le grand écart »',
+	);
+});

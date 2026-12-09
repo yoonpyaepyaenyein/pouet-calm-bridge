@@ -9,9 +9,9 @@
  *   MISTRAL_API_KEY=... SERPER_API_KEY=... node scripts/try-prompt.js --factcheck
  *   node scripts/try-prompt.js --factcheck --instance humanite --only fr-phone-law
  *
- * --factcheck previews "on" mode: for each case it prints the claim found and
- * the trusted sources kept, then the post as it would be published: the reply,
- * and under it the checked sentence and link when a source settles the claim.
+ * --factcheck previews "on" mode: for each case it prints the subject searched
+ * and the newspaper articles kept, then the post as it would be published: the
+ * reply, which may mention one of them, and that article's link under it.
  * Nothing is published either way.
  *
  * The key is read from the environment and never printed.
@@ -20,13 +20,9 @@ import { readLinkedArticles } from '../lib/article.js';
 import { formatConversation } from '../lib/conversation.js';
 import { summarizeConversation } from '../lib/mistral.js';
 import { CONFIG } from '../lib/config.js';
-import { gatherEvidence } from '../lib/factcheck.js';
-import {
-	sourceRoom,
-	withSource,
-	writeSourceLine,
-	writtenLanguage,
-} from '../lib/sourceLine.js';
+import { gatherSources } from '../lib/factcheck.js';
+import { withCitation } from '../api/calm.js';
+import { writtenLanguage } from '../lib/sourceLine.js';
 
 const post = (content, overrides = {}) => ({
 	id: String(Math.random()).slice(2),
@@ -186,17 +182,16 @@ const PAUSE_MS = 2000;
 
 const printEvidence = result => {
 	if (result.error || result.skipped) {
-		console.log(`   fact-check skipped: ${result.error || result.skipped} (${result.ms} ms)`);
+		console.log(`   fact-check skipped: ${result.error || result.skipped}${result.cause ? ` (${result.cause})` : ''} (${result.ms} ms)`);
 		return;
 	}
-	if (!result.checkable) {
-		console.log(`   fact-check: no checkable claim (${result.ms} ms)`);
+	if (!result.query) {
+		console.log(`   fact-check: no subject found (${result.ms} ms)`);
 		return;
 	}
-	console.log(`   fact-check claim: ${result.claim}`);
-	console.log(`   fact-check query: ${result.query} (${result.ms} ms)`);
-	if (result.offTopic) console.log(`   ${result.offTopic} result(s) dropped as not about the claim`);
-	if (!result.evidence.length) console.log('   no trusted source found');
+	console.log(`   subject searched: ${result.query} (${result.ms} ms)`);
+	if (result.offTopic) console.log(`   ${result.offTopic} result(s) dropped as off-topic`);
+	if (!result.evidence.length) console.log('   no newspaper article found');
 	for (const item of result.evidence) {
 		console.log(`   ${item.id} ${item.site}: ${item.title}`);
 		console.log(`      ${item.snippet}`);
@@ -238,7 +233,7 @@ const run = async () => {
 		// With --factcheck this is exactly "on" mode: the search first, then the
 		// reply written with whatever it found.
 		const found = factCheck
-			? await gatherEvidence({ content, instance: { id: instanceId } })
+			? await gatherSources({ content, instance: { id: instanceId } })
 			: null;
 		if (found) printEvidence(found);
 		try {
@@ -250,26 +245,16 @@ const run = async () => {
 					CONFIG.maxReplyCharacters,
 					CONFIG.maxStatusCharacters - mention.length - 1,
 				),
+				sources: found?.evidence || [],
 				onRefused: (reason, draft) =>
 					console.log(`   refused draft (${reason}):\n   ${draft || '(no text)'}`),
 			});
-			let post = `${mention} ${text}`;
-			const source = found?.evidence?.[0];
-			const room = Math.min(CONFIG.factCheck.maxLineCharacters, sourceRoom(post));
-			if (source && room >= CONFIG.factCheck.minLineCharacters) {
-				const line = await writeSourceLine({
-					claim: found.claim,
-					figures: found.figures,
-					source,
-					language: writtenLanguage(content) || scenario.root.language || 'en',
-					maxCharacters: room,
-					onProblem: (problem, draft) =>
-						console.log(`   source sentence refused (${problem}): ${draft || '(no text)'}`),
-				});
-				post = withSource(post, line, source);
-			} else if (source) {
-				console.log(`   no room for a source sentence (${room} characters left)`);
-			}
+			const { post } = withCitation(
+				`${mention} ${text}`,
+				text,
+				found?.evidence,
+				writtenLanguage(content) || scenario.root.language || 'en',
+			);
 			console.log(`${post}\n   [${Array.from(post).length} characters as typed]`);
 		} catch (error) {
 			console.log(`REFUSED: ${error.message}`);

@@ -9,6 +9,7 @@ import {
 	quantitiesIn,
 	factCheckMode,
 	gatherEvidence,
+	gatherSources,
 	matchSource,
 	readFactCheckLog,
 	recordFactCheck,
@@ -468,4 +469,77 @@ test('a relevant result from an earlier source is cited first, whatever the sear
 	} finally {
 		delete process.env.FACTCHECK_DOMAINS;
 	}
+});
+
+test('sources for a thread: subject searched, Le Monde first, off-topic dropped', async t => {
+	process.env.SERPER_API_KEY = 'search-key';
+	t.after(() => delete process.env.SERPER_API_KEY);
+	const calls = stubNetwork({
+		model: modelSays({ query: 'piratage administrations numérique État' }),
+		search: searchSays([
+			{ link: 'https://www.ouest-france.fr/a', title: 'Piratage : les administrations visées', snippet: 'Le numérique de l’État attaqué.' },
+			{ link: 'https://www.ouest-france.fr/b', title: 'Football', snippet: 'Le match de samedi.' },
+			{ link: 'https://www.lemonde.fr/c', title: 'Le piratage des administrations', snippet: 'Le numérique public fragile.' },
+			{ link: 'https://www.ouest-france.fr/a', title: 'Piratage : les administrations visées', snippet: 'Doublon.' },
+		]),
+	});
+	const found = await gatherSources({ content: 'Le fil.', instance: { id: 'pouet' } });
+	assert.equal(calls.length, 2);
+	// The topic step asks for JSON from the small model, never the reply model.
+	assert.deepEqual(calls[0].body.response_format, { type: 'json_object' });
+	assert.match(calls[1].body.q, /^piratage administrations numérique État \(site:/);
+	assert.equal(found.query, 'piratage administrations numérique État');
+	assert.equal(found.offTopic, 1);
+	assert.deepEqual(
+		found.evidence.map(source => [source.id, source.name, source.url]),
+		[
+			['S1', 'Le Monde', 'https://www.lemonde.fr/c'],
+			['S2', 'Ouest-France', 'https://www.ouest-france.fr/a'],
+		],
+	);
+});
+
+test('sources for a thread never throw: no key, bad model answer, search down', async t => {
+	delete process.env.SERPER_API_KEY;
+	stubNetwork({ model: modelSays({ query: 'piratage administrations' }), search: searchSays([]) });
+	let found = await gatherSources({ content: 'x', instance: { id: 'pouet' } });
+	assert.equal(found.skipped, 'no_search_key');
+	assert.deepEqual(found.evidence, []);
+
+	process.env.SERPER_API_KEY = 'search-key';
+	t.after(() => delete process.env.SERPER_API_KEY);
+	stubNetwork({ model: modelSays('not json'), search: searchSays([]) });
+	found = await gatherSources({ content: 'x', instance: { id: 'pouet' } });
+	assert.equal(found.error, 'model_not_json');
+	assert.deepEqual(found.evidence, []);
+
+	stubNetwork({
+		model: modelSays({ query: 'piratage administrations' }),
+		search: () => {
+			throw new Error('down');
+		},
+	});
+	found = await gatherSources({ content: 'x', instance: { id: 'pouet' } });
+	assert.equal(found.error, 'failed');
+	assert.deepEqual(found.evidence, []);
+});
+
+test('sources from one newspaper come closest to the subject first', async t => {
+	process.env.SERPER_API_KEY = 'search-key';
+	t.after(() => delete process.env.SERPER_API_KEY);
+	stubNetwork({
+		model: modelSays({ query: 'écart travail prescrit administration numérique' }),
+		search: searchSays([
+			// Shares two subject words.
+			{ link: 'https://www.lemonde.fr/a', title: 'Les jeunes et l’administration numérique', snippet: 'Une étude.' },
+			// Shares four.
+			{ link: 'https://www.lemonde.fr/b', title: 'Travail prescrit et administration numérique', snippet: 'Un écart.' },
+			// Shares one.
+			{ link: 'https://www.lemonde.fr/c', title: 'Le numérique', snippet: 'Rien.' },
+		]),
+	});
+	const found = await gatherSources({ content: 'x', instance: { id: 'pouet' } });
+	assert.deepEqual(found.evidence.map(source => source.url), ['https://www.lemonde.fr/b', 'https://www.lemonde.fr/a']);
+	assert.equal(found.offTopic, 1);
+	assert.ok(!('shared' in found.evidence[0]));
 });
