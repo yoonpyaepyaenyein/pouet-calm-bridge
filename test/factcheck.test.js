@@ -12,6 +12,7 @@ import {
 	gatherSources,
 	isArticleAddress,
 	aboutElsewhere,
+	isOpinion,
 	matchSource,
 	readFactCheckLog,
 	recordFactCheck,
@@ -613,4 +614,49 @@ test('a country the thread itself names is not "elsewhere"', () => {
 	assert.equal(aboutElsewhere('Les parents kényans et l’uniforme', 'L’uniforme en France'), true);
 	assert.equal(aboutElsewhere('Les parents kényans et l’uniforme', 'Au Kenya et chez les kényans, l’uniforme'), false);
 	assert.equal(aboutElsewhere('L’uniforme dans les collèges', 'x'), false);
+});
+
+test('opinion pieces are recognised by section or by name', () => {
+	for (const [url, text] of [
+		// From the Radio FG test on 2026-12-09.
+		['https://www.lemonde.fr/idees/article/2026/01/10/si-une-interdiction-d-acces_1.html', ''],
+		['https://www.ouest-france.fr/opinion/point-de-vue/x-1a2b', ''],
+		['https://www.humanite.fr/en-debat/reseaux-sociaux-et-mineurs-ce-qui-change', ''],
+		['https://www.lemonde.fr/societe/article/2026/01/10/x_1.html', 'TRIBUNE - Une juriste estime que…'],
+		['https://www.lemonde.fr/societe/article/2026/01/10/x_1.html', 'Éditorial du « Monde ». La loi…'],
+	]) {
+		assert.equal(isOpinion(url, text), true, url + text);
+	}
+	for (const [url, text] of [
+		['https://www.lemonde.fr/les-decodeurs/article/2023/11/11/a-paris-la-frequentation_1.html', 'En graphiques.'],
+		['https://www.lemonde.fr/societe/article/2026/01/10/x_1.html', 'Le Parlement a adopté la loi.'],
+		// "idees" as the article's own slug is not a section.
+		['https://www.ouest-france.fr/economie/idees', ''],
+		['not a url', 'tribune'],
+	]) {
+		assert.equal(isOpinion(url, text), false, url + text);
+	}
+});
+
+test('a news report comes before an opinion piece on the same subject', async t => {
+	process.env.SERPER_API_KEY = 'search-key';
+	t.after(() => delete process.env.SERPER_API_KEY);
+	stubNetwork({
+		model: modelSays({ query: 'interdiction réseaux sociaux mineurs moins 15 ans' }),
+		search: searchSays([
+			{
+				link: 'https://www.lemonde.fr/idees/article/2026/01/10/si-une-interdiction-d-acces-aux-reseaux-sociaux_1.html',
+				title: 'Si une interdiction d’accès aux réseaux sociaux aux mineurs est anticonstitutionnelle…',
+				snippet: 'Tribune. Interdiction des réseaux sociaux aux moins de 15 ans.',
+			},
+			{
+				link: 'https://www.lemonde.fr/pixels/article/2026/01/12/reseaux-sociaux-interdits-aux-moins-de-15-ans_2.html',
+				title: 'Réseaux sociaux : l’interdiction aux mineurs de moins de 15 ans votée',
+				snippet: 'Les députés ont adopté l’interdiction.',
+			},
+		]),
+	});
+	const found = await gatherSources({ content: 'x', instance: { id: 'radioFg' } });
+	assert.match(found.evidence[0].url, /\/pixels\//);
+	assert.match(found.evidence[1].url, /\/idees\//);
 });

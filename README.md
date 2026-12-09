@@ -143,8 +143,9 @@ How it stays safe:
 - Only article addresses are kept: a section or tag page (lemonde.fr/college/)
   is dropped.
 - The article cited is chosen by relevance, not by newspaper: articles about
-  France come before one naming a country the thread never mentions, then the
-  closest to the subject; Le Monde (then the app's own paper) only breaks a tie.
+  France come before one naming a country the thread never mentions, news
+  reports before opinion pieces (tribune, chronique, éditorial, Le Monde's
+  "idees" section), then the closest to the subject; Le Monde (then the app's own paper) only breaks a tie.
 - A result is kept only if it shares at least two words with the subject
   searched, so an unrelated article never reaches the reply. (Log mode is
   stricter: there a result must also carry every number the claim names.)
