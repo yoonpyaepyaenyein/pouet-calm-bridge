@@ -142,14 +142,16 @@ How it stays safe:
   against the list again, so a lookalike host never passes.
 - Only article addresses are kept: a section or tag page (lemonde.fr/college/)
   is dropped.
+- The article cited is chosen by relevance, not by newspaper: articles about
+  France come before one naming a country the thread never mentions, then the
+  closest to the subject; Le Monde (then the app's own paper) only breaks a tie.
 - A result is kept only if it shares at least two words with the subject
-  searched (from one newspaper, the closest first), so an unrelated article never reaches the reply. (Log mode is
+  searched, so an unrelated article never reaches the reply. (Log mode is
   stricter: there a result must also carry every number the claim names.)
 - Every app searches **Le Monde** first (the client's French prompt asks for
   Le Monde sources), then **its own newspaper** (Pouet and Ouest-France:
   ouest-france.fr, Humanité: humanite.fr), then the shared fact-checkers. The
-  list is an order of preference: a relevant result from an earlier source is
-  cited first. `CALM_<ID>_FACTCHECK_DOMAINS` overrides the list for one app and
+  list breaks ties between equally relevant results (see below). `CALM_<ID>_FACTCHECK_DOMAINS` overrides the list for one app and
   `CALM_<ID>_BOT_NAME` sets the name its bot uses in the prompt.
 - Search result pages are not fetched. Only their title and snippet are kept,
   because several sources forbid reproducing their articles. (The article

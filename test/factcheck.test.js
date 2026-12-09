@@ -11,6 +11,7 @@ import {
 	gatherEvidence,
 	gatherSources,
 	isArticleAddress,
+	aboutElsewhere,
 	matchSource,
 	readFactCheckLog,
 	recordFactCheck,
@@ -563,4 +564,53 @@ test('section and tag pages are not cited as articles', () => {
 	]) {
 		assert.equal(isArticleAddress(url), true, url);
 	}
+});
+
+test('an article about another country comes after one about France', async t => {
+	process.env.SERPER_API_KEY = 'search-key';
+	t.after(() => delete process.env.SERPER_API_KEY);
+	stubNetwork({
+		model: modelSays({ query: 'uniforme école obligatoire égalité élèves' }),
+		search: searchSays([
+			// From the Radio FG test on 2026-12-09.
+			{
+				link: 'https://www.lemonde.fr/intimites/article/2025/02/01/l-uniforme-a-l-ecole_1.html',
+				title: 'L’uniforme à l’école, un non-débat pour les parents kényans',
+				snippet: 'Au Kenya, l’uniforme obligatoire est la règle pour tous les élèves.',
+			},
+			{
+				link: 'https://www.ouest-france.fr/education/uniforme-a-l-ecole-l-experimentation-2f1a',
+				title: 'Uniforme à l’école : l’expérimentation divise',
+				snippet: 'Les élèves des collèges testant l’uniforme parlent d’égalité.',
+			},
+		]),
+	});
+	const found = await gatherSources({ content: 'L’uniforme à l’école devrait être obligatoire.', instance: { id: 'pouet' } });
+	assert.deepEqual(found.evidence.map(source => source.name), ['Ouest-France', 'Le Monde']);
+});
+
+test('the closest article wins; Le Monde only breaks a tie', async t => {
+	process.env.SERPER_API_KEY = 'search-key';
+	t.after(() => delete process.env.SERPER_API_KEY);
+	stubNetwork({
+		model: modelSays({ query: 'télétravail jeunes salariés formation bureau' }),
+		search: searchSays([
+			{ link: 'https://www.lemonde.fr/politique/article/2025/01/01/x_1.html', title: 'Le télétravail des fonctionnaires', snippet: 'Un débat au bureau.' },
+			{ link: 'https://www.ouest-france.fr/economie/emploi/teletravail-jeunes-salaries-1a2b', title: 'Télétravail : les jeunes salariés moins bien formés', snippet: 'Loin du bureau, la formation des jeunes ralentit.' },
+			{ link: 'https://www.lemonde.fr/emploi/article/2025/01/02/y_2.html', title: 'Télétravail : les jeunes salariés et la formation', snippet: 'Les jeunes salariés apprennent moins loin du bureau.' },
+		]),
+	});
+	const found = await gatherSources({ content: 'x', instance: { id: 'pouet' } });
+	// Equally close: Le Monde first. The loose Le Monde piece comes last.
+	assert.deepEqual(found.evidence.map(source => source.url), [
+		'https://www.lemonde.fr/emploi/article/2025/01/02/y_2.html',
+		'https://www.ouest-france.fr/economie/emploi/teletravail-jeunes-salaries-1a2b',
+		'https://www.lemonde.fr/politique/article/2025/01/01/x_1.html',
+	]);
+});
+
+test('a country the thread itself names is not "elsewhere"', () => {
+	assert.equal(aboutElsewhere('Les parents kényans et l’uniforme', 'L’uniforme en France'), true);
+	assert.equal(aboutElsewhere('Les parents kényans et l’uniforme', 'Au Kenya et chez les kényans, l’uniforme'), false);
+	assert.equal(aboutElsewhere('L’uniforme dans les collèges', 'x'), false);
 });
