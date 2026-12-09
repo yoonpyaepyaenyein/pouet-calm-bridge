@@ -389,7 +389,8 @@ test('the Ouest-France app searches ouest-france.fr, under the id the app sends'
 		assert.equal(instance.id, 'ouestfrance');
 		assert.equal(instance.host, 'social.ouest-france.fr');
 		const hosts = trustedSources('', instance.id).map(source => source.host);
-		assert.equal(hosts[0], 'ouest-france.fr', 'its own newspaper comes first');
+		// Le Monde first in every app (ticket #29), then its own newspaper.
+		assert.deepEqual(hosts.slice(0, 2), ['lemonde.fr', 'ouest-france.fr']);
 		assert.ok(!hosts.includes('humanite.fr'), 'not another app\'s newspaper');
 		assert.ok(hosts.includes('factuel.afp.com'));
 	} finally {
@@ -428,3 +429,43 @@ test('an instance can set its own list, which wins over the built-in one', async
 	assert.deepEqual(custom.evidence.map(item => item.site), ['ouest-france.fr']);
 });
 
+
+test('every app searches all of Le Monde first, then its own newspaper (ticket #29)', () => {
+	for (const [id, own] of [
+		['pouet', 'ouest-france.fr'],
+		['ouestfrance', 'ouest-france.fr'],
+		['humanite', 'humanite.fr'],
+	]) {
+		const sources = trustedSources('', id);
+		assert.deepEqual(sources[0], { host: 'lemonde.fr', path: '' }, id);
+		assert.equal(sources[1].host, own, id);
+	}
+	// An app without its own newspaper (Radio FG) still gets Le Monde.
+	assert.equal(trustedSources('', 'radiofg')[0].host, 'lemonde.fr');
+	// Any Le Monde section matches now, not only Les Décodeurs.
+	assert.ok(matchSource('https://www.lemonde.fr/pixels/article/2026/02/01/x.html', trustedSources('', 'pouet')));
+});
+
+test('a relevant result from an earlier source is cited first, whatever the search order', async () => {
+	process.env.FACTCHECK_DOMAINS = 'lemonde.fr,ouest-france.fr,factuel.afp.com';
+	stubNetwork({
+		model: modelSays(CHECKABLE),
+		search: searchSays([
+			{ link: 'https://factuel.afp.com/budget', title: 'Vérification', snippet: 'Non, le budget n’augmente pas de 40 % : le chiffre ne figure pas dans le rapport.' },
+			{ link: 'https://www.ouest-france.fr/budget', title: 'Budget 2026', snippet: 'Le rapport ne dit pas que le budget augmente de 40 %.' },
+			{ link: 'https://www.lemonde.fr/economie/budget', title: 'Budget de l’Etat', snippet: 'Le budget 2026 n’augmente pas de 40 %, selon le rapport.' },
+		]),
+	});
+	try {
+		const result = await gatherEvidence({ content: CONTENT });
+		assert.deepEqual(
+			result.evidence.map(item => [item.id, item.site]),
+			[
+				['S1', 'lemonde.fr'],
+				['S2', 'ouest-france.fr'],
+			],
+		);
+	} finally {
+		delete process.env.FACTCHECK_DOMAINS;
+	}
+});
