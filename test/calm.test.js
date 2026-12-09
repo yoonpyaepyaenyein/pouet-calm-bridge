@@ -495,7 +495,9 @@ test('a thread with words keeps its own language, whoever asks', async () => {
 
 	const model = calls.find(call => call.url.includes('api.mistral.ai'));
 	assert.equal(JSON.parse(model.body.messages[1].content).readerLanguage, undefined);
-	assert.doesNotMatch(model.body.messages[0].content, /Write your whole reply in/);
+	// The thread's own language is ordered, never the reader's.
+	assert.match(model.body.messages[0].content, /The participants wrote in French\. Write your whole reply in French\./);
+	assert.doesNotMatch(model.body.messages[0].content, /reply in English/);
 	const published = calls.find(
 		call => call.method === 'POST' && call.url.includes('/api/v1/statuses'),
 	);
@@ -1109,8 +1111,8 @@ test('in on mode a thread in another language keeps its language', async t => {
 	const calls = onModeNetwork({ claim: LAW_CLAIM, organic: LAW_RESULT, root: spanish });
 	await run(calm, request({ instance: 'pouet', statusId: '100' }));
 	assert.equal(publishedPost(calls).body.language, 'es');
-	// Not a French note under a Spanish thread.
-	assert.match(publishedPost(calls).body.status, /\n\n📰 Ouest-France: “Portables interdits/);
+	// The note follows the reply's words (French here), not the thread's tag.
+	assert.match(publishedPost(calls).body.status, /\n\n📰 Ouest-France : « Portables interdits/);
 });
 
 test('a rate-limited reply is waited out once, then published', async t => {
@@ -1181,9 +1183,14 @@ test('a reply that keeps guessing views is published without the guessed sentenc
 const TOO_LONG =
 	'It is true when Pierre says that public digital services suffer from organisations where everything is compliant and yet nothing works. It is also true when Emmanuel says that the real impact of autonomous product teams remains modest across the public sector. Both observations can stand together, so let us carry on calmly.';
 
+const ENGLISH_THREAD = {
+	root: post({ language: 'en', content: '<p>Public digital services fail because everything is compliant and yet nothing works, and the teams know it.</p>' }),
+	descendants: [post({ id: '101', language: 'en', content: '<p>That is a caricature, the teams have done real work over the years.</p>' })],
+};
+
 test('a reply that stays too long is published without its last sentences', async () => {
 	assert.ok(Array.from(TOO_LONG).length > 300);
-	const calls = stubFetch({ descendants: [post({ id: '101', content: '<p>Pas d’accord.</p>' })] });
+	const calls = stubFetch(ENGLISH_THREAD);
 	const prompts = scriptedModel([TOO_LONG, TOO_LONG]);
 	const res = await run(calm, request({ instance: 'pouet', statusId: '100' }));
 	assert.equal(res.payload.state, 'done');
@@ -1201,7 +1208,7 @@ test('a too-long reply after a rate-limit wait is still cut back, not refused', 
 	t.after(() => {
 		CONFIG.mistral.maxRateLimitWaitMs = maxWait;
 	});
-	const calls = stubFetch({ descendants: [post({ id: '101', content: '<p>Pas d’accord.</p>' })] });
+	const calls = stubFetch(ENGLISH_THREAD);
 	const network = global.fetch;
 	let modelCalls = 0;
 	global.fetch = async (url, options = {}) => {
@@ -1396,4 +1403,36 @@ test('a title cut without "..." is caught against the article address', () => {
 	// An address that does not spell the title says nothing.
 	assert.match(sourceNote({ ...cut, url: 'https://www.ouest-france.fr/a/b' }, 'fr'), /« Jean-Marc/);
 	assert.match(sourceNote({ ...cut, url: 'not a url' }, 'fr'), /« Jean-Marc/);
+});
+
+test('an English thread answered in French is written again in English', async t => {
+	onMode(t);
+	recordBackground();
+	const english = post({ language: 'en', content: '<p>Banning phones in schools is the best decision in years, and the classes are calmer now.</p>' });
+	const frenchReply =
+		'C’est vrai quand Julien dit que les classes sont plus calmes, et c’est aussi vrai que la mesure divise encore les parents.';
+	const englishReply =
+		'It is true when Julien says the classes are calmer now, and it is also true that the ban still divides parents.';
+	const calls = onModeNetwork({ claim: LAW_CLAIM, organic: LAW_RESULT, root: english });
+	const network = global.fetch;
+	const replies = [frenchReply, englishReply];
+	const systems = [];
+	global.fetch = async (url, options = {}) => {
+		const body = options.body ? JSON.parse(options.body) : null;
+		if (url.includes('api.mistral.ai') && !body.response_format) {
+			systems.push(body.messages[0].content);
+			const content = replies.shift();
+			return { ok: true, status: 200, json: async () => ({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content } }] }) };
+		}
+		return network(url, options);
+	};
+	const res = await run(calm, request({ instance: 'pouet', statusId: '100', language: 'fr' }));
+	assert.equal(res.payload.state, 'done');
+	assert.match(systems[0], /The participants wrote in English\. Write your whole reply in English, even where/);
+	assert.equal(systems.length, 2, 'one retry in the thread’s language');
+	assert.match(systems[1], /not in the language the participants wrote in/);
+	assert.equal(
+		publishedPost(calls).body.status,
+		`@julien ${englishReply}\n\n📰 Ouest-France: “Portables interdits dans les lycées : « Les établissements ne sont pas prêts »”\n${LAW_URL}`,
+	);
 });

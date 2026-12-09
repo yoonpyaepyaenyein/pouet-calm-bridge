@@ -139,6 +139,41 @@ const CASES = {
 			description: '',
 		},
 	},
+	// The two acceptance cases for the client's format (ticket #29): two named
+	// people, each right about something, on a subject Le Monde covers.
+	'client-fr-telephones': {
+		about: 'Acceptance, French: phone ban at school, both sides right',
+		root: fr(
+			'Depuis l’interdiction du portable au collège de mon fils, les élèves se reparlent pendant la récré. Les profs disent que les classes sont plus calmes. Pour moi c’est une vraie réussite.',
+			'Claire',
+		),
+		replies: [
+			fr(
+				'Je comprends, mais dans le lycée de ma fille beaucoup d’élèves cachent simplement leur téléphone, et les parents ne peuvent plus les joindre en cas d’urgence. La mesure est surtout symbolique si elle n’est pas appliquée.',
+				'Thomas',
+			),
+			fr(
+				'Symbolique ? Au collège ça marche très bien, c’est un fait.',
+				'Claire',
+			),
+		],
+	},
+	'client-en-four-day-week': {
+		about: 'Acceptance, English: four-day week, both sides right',
+		root: post(
+			'My company switched to a four-day week six months ago. People are less tired, sick days went down, and productivity stayed the same. Every company should try it.',
+			{ account: { username: 'Sarah', display_name: 'Sarah' } },
+		),
+		replies: [
+			post(
+				'That works for offices, but hospitals, shops and factories still need people five or six days a week. For many workers a four-day week simply means longer days.',
+				{ account: { username: 'David', display_name: 'David' } },
+			),
+			post('Longer days are fine if you get a full extra day off.', {
+				account: { username: 'Sarah', display_name: 'Sarah' },
+			}),
+		],
+	},
 	'en-photo-no-words': {
 		about: 'A photo with no text and no replies: nothing to take sides over',
 		root: post('', {
@@ -253,7 +288,7 @@ const run = async () => {
 				`${mention} ${text}`,
 				text,
 				found?.evidence,
-				writtenLanguage(content) || scenario.root.language || 'en',
+				writtenLanguage(text) || writtenLanguage(content) || scenario.root.language || 'en',
 			);
 			console.log(`${post}\n   [${Array.from(post).length} characters as typed]`);
 		} catch (error) {

@@ -194,8 +194,10 @@ const writeAndPublish = async ({
 		`${mention} ${text}`,
 		text,
 		found?.evidence,
-		// What participants wrote, not the posts' tags.
-		writtenLanguage(content) || language,
+		// The note follows the reply it sits under: the reply may be in the
+		// reader's language while the thread is in another (on a device, a
+		// French reply to an English thread got "Read in Le Monde:").
+		writtenLanguage(text) || writtenLanguage(content) || language,
 	);
 
 	// The bot answers under the pressed post, and never more publicly than the
