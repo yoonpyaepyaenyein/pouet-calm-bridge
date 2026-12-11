@@ -158,7 +158,7 @@ const writeAndPublish = async ({
 	// knows what they say rather than only their titles. It never throws and
 	// has its own time limit; a page that cannot be read falls back to its card.
 	const articles = await readLinkedArticles(subject ? [root, subject] : [root]);
-	const { content, images, textless } = formatConversation(root, replies, {
+	const { content, images, textless, subjectInWords } = formatConversation(root, replies, {
 		subject,
 		readerLanguage,
 		articles,
@@ -173,9 +173,12 @@ const writeAndPublish = async ({
 	// asked for two things at once (its rate limit is per minute). The reply
 	// may then mention one of them, as the answer the client approved did. It
 	// has its own time limit and never throws.
+	// A thread nobody put into words (a video or a picture alone) is not
+	// searched: its subject would be the model's guess at a still frame, and
+	// the article found for that guess is cited as if it were about the post.
 	const mode = factCheckMode();
 	const found =
-		mode === 'on' ? await gatherSources({ content, instance }) : null;
+		mode === 'on' && subjectInWords ? await gatherSources({ content, instance }) : null;
 
 	const mention = `@${requester.acct}`;
 	const text = await summarizeConversation({

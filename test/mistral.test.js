@@ -395,3 +395,37 @@ test('a reply that invites nobody to go on gets a short closing, when it fits', 
 	assert.equal(withInvitation(ended, 'fr', 260), ended);
 	assert.equal(withInvitation('Es verdad cuando A dice x.', 'es', 300), 'Es verdad cuando A dice x.');
 });
+
+test('a reply reading a theme into media nobody described is refused', () => {
+	const thread = { hasMedia: true, hasVideo: true, seesImages: true, hasReplies: false, threadText: '' };
+	const check = text => parseSummary(completion(text), { maxCharacters: 480, ...thread });
+	assert.throws(
+		() =>
+			check(
+				'The video shared shows a creative project combining digital and physical art. Let us keep the conversation calm.',
+			),
+		error => error.code === 'invalid_response' && /reads_into_media/.test(error.message),
+	);
+	assert.throws(
+		() => check('La vidéo montre un projet artistique. Continuons calmement.'),
+		error => /reads_into_media/.test(error.message),
+	);
+	// Plain description of the frame is fine.
+	assert.equal(
+		check('The author shared a video of a street at night. Feel free to share your views calmly.'),
+		'The author shared a video of a street at night. Feel free to share your views calmly.',
+	);
+	// A word a participant used is theirs to repeat.
+	assert.equal(
+		parseSummary(completion('Léa calls it an art project. Let us continue calmly.'), {
+			maxCharacters: 480,
+			...thread,
+			threadText: 'mon projet art',
+		}),
+		'Léa calls it an art project. Let us continue calmly.',
+	);
+});
+
+test('the prompt explains quoted posts', () => {
+	assert.match(buildSystemPrompt({ botName: 'Bot' }), /quoted field is another post it quotes/);
+});

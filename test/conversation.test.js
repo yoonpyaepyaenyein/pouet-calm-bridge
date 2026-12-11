@@ -306,3 +306,74 @@ test('a reply with only an image stays in the conversation', () => {
 	assert.equal(payload.replies.length, 1);
 	assert.deepEqual(payload.replies[0].missingContext, ['video']);
 });
+
+test('a quoted post reaches the model with the post that quotes it', () => {
+	const quoting = post({
+		content: '<p>Buy paper toilet</p>',
+		language: 'en',
+		quote: {
+			state: 'accepted',
+			quoted_status: post({
+				id: '9',
+				content: '<p>Please stop giving your money to the New York Times</p>',
+				account: { username: 'karl', display_name: 'Karl Bode' },
+				card: { url: 'https://karlbode.com/a', title: 'The New York Times Is Simply Not A Credible Newspaper' },
+			}),
+		},
+	});
+
+	const { original } = JSON.parse(formatConversation(quoting, []).content);
+
+	assert.equal(original.text, 'Buy paper toilet');
+	assert.deepEqual(original.quoted, {
+		author: 'Karl Bode',
+		text: 'Please stop giving your money to the New York Times',
+		missingContext: [],
+		altText: [],
+		link: { title: 'The New York Times Is Simply Not A Credible Newspaper' },
+	});
+});
+
+test('a quote is passed on only when accepted and shareable', () => {
+	const quoteOf = (quote) => post({ content: '<p>Voilà</p>', quote });
+	const quoted = post({ id: '9', content: '<p>Texte cité</p>' });
+	const originalOf = quote => JSON.parse(formatConversation(quoteOf(quote), []).content).original;
+
+	assert.equal(originalOf({ state: 'pending', quoted_status: quoted }).quoted, undefined);
+	assert.equal(
+		originalOf({ state: 'accepted', quoted_status: { ...quoted, visibility: 'private' } }).quoted,
+		undefined,
+	);
+	assert.equal(originalOf({ state: 'deleted', quoted_status: null }).quoted, undefined);
+	// Older forks put the quoted status itself in quote.
+	assert.equal(originalOf(quoted).quoted.text, 'Texte cité');
+});
+
+test('a thread is in words when a post, an alt text, a link or a quote says something', () => {
+	const video = { type: 'video', preview_url: 'https://cdn.example/v.jpg', description: '' };
+	const bare = post({ content: '<p></p>', media_attachments: [video] });
+	assert.equal(formatConversation(bare, []).subjectInWords, false);
+
+	assert.equal(formatConversation(post(), []).subjectInWords, true);
+	assert.equal(
+		formatConversation(
+			post({ content: '<p></p>', media_attachments: [{ ...video, description: 'Un concert' }] }),
+			[],
+		).subjectInWords,
+		true,
+	);
+	assert.equal(
+		formatConversation(bare, [post({ id: '2', content: '<p>Belle chanson</p>' })]).subjectInWords,
+		true,
+	);
+	assert.equal(
+		formatConversation(
+			post({
+				content: '<p></p>',
+				quote: { state: 'accepted', quoted_status: post({ id: '9', content: '<p>Un avis</p>' }) },
+			}),
+			[],
+		).subjectInWords,
+		true,
+	);
+});

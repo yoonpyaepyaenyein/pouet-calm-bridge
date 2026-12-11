@@ -1455,3 +1455,20 @@ test('an Ouest-France title cut without "..." is caught too', () => {
 	};
 	assert.match(sourceNote(whole, 'fr'), /^📰 Ouest-France : « Rentrée scolaire/);
 });
+
+test('in on mode a video nobody described is not searched for sources', async t => {
+	onMode(t);
+	recordBackground();
+	const video = post({
+		content: '',
+		media_attachments: [{ type: 'video', preview_url: 'https://cdn.example/frame.jpg', description: '' }],
+	});
+	const calls = onModeNetwork({ claim: LAW_CLAIM, organic: LAW_RESULT, root: video, reply: ANSWER });
+	const res = await run(calm, request({ instance: 'pouet', statusId: '100' }));
+	assert.equal(res.payload.state, 'done');
+	assert.deepEqual(
+		calls.filter(call => call.step).map(call => call.step),
+		['reply'],
+	);
+	assert.ok(!publishedPost(calls).body.status.includes(LAW_URL));
+});

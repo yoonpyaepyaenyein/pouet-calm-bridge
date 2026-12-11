@@ -13,6 +13,8 @@ import {
 	isArticleAddress,
 	aboutElsewhere,
 	isOpinion,
+	isTooOld,
+	publicationYear,
 	matchSource,
 	readFactCheckLog,
 	recordFactCheck,
@@ -659,4 +661,29 @@ test('a news report comes before an opinion piece on the same subject', async t 
 	const found = await gatherSources({ content: 'x', instance: { id: 'radioFg' } });
 	assert.match(found.evidence[0].url, /\/pixels\//);
 	assert.match(found.evidence[1].url, /\/idees\//);
+});
+
+test('the year of an article comes from its address or the search date', () => {
+	assert.equal(publicationYear('https://www.lemonde.fr/arts/article/2017/03/14/vr_5094.html'), 2017);
+	assert.equal(publicationYear('https://www.ouest-france.fr/a-2026'), null);
+	assert.equal(publicationYear('https://www.ouest-france.fr/a-123', '12 mars 2019'), 2019);
+	assert.equal(publicationYear('https://www.ouest-france.fr/a-123', 'il y a 3 jours'), null);
+	const now = new Date('2026-12-11T10:00:00Z');
+	assert.equal(isTooOld('https://www.lemonde.fr/arts/article/2017/03/14/vr_5094.html', '', now), true);
+	assert.equal(isTooOld('https://www.lemonde.fr/x/article/2024/05/02/y_1.html', '', now), false);
+	assert.equal(isTooOld('https://www.ouest-france.fr/a-123', '', now), false);
+});
+
+test('sources for a thread leave out old articles', async t => {
+	process.env.SERPER_API_KEY = 'search-key';
+	t.after(() => delete process.env.SERPER_API_KEY);
+	stubNetwork({
+		model: modelSays({ query: 'arts plastiques réalité virtuelle' }),
+		search: searchSays([
+			{ link: 'https://www.lemonde.fr/arts/article/2017/03/14/les-arts-plastiques-tentes-par-la-realite-virtuelle_5094.html', title: 'Les arts plastiques tentés par la réalité virtuelle', snippet: 'Réalité virtuelle et arts plastiques.' },
+		]),
+	});
+	const found = await gatherSources({ content: 'Le fil.', instance: { id: 'pouet' } });
+	assert.equal(found.tooOld, 1);
+	assert.deepEqual(found.evidence, []);
 });
